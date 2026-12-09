@@ -35,19 +35,45 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('倪海厦中医问答')),
-      body: IndexedStack(index: _index, children: [
-        QaTab(session: _session),
-        DiagnosisTab(session: _session),
-        const SettingsTab(),
-      ]),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
-        onDestinationSelected: (i) => setState(() => _index = i),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.chat), label: '自由问答'),
-          NavigationDestination(icon: Icon(Icons.healing), label: '引导式诊断'),
-          NavigationDestination(icon: Icon(Icons.settings), label: '设置'),
-        ],
+      body: SafeArea(
+        bottom: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: IndexedStack(index: _index, children: [
+              QaTab(session: _session),
+              DiagnosisTab(session: _session),
+              const SettingsTab(),
+            ]),
+          ),
+        ),
+      ),
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+          border:
+              Border(top: BorderSide(color: Theme.of(context).dividerColor)),
+        ),
+        child: NavigationBar(
+          height: 64,
+          selectedIndex: _index,
+          onDestinationSelected: (i) {
+            FocusManager.instance.primaryFocus?.unfocus();
+            setState(() => _index = i);
+          },
+          destinations: const [
+            NavigationDestination(
+              icon: Icon(Icons.menu_book_outlined),
+              selectedIcon: Icon(Icons.menu_book),
+              label: '自由问答',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.fact_check_outlined),
+              selectedIcon: Icon(Icons.fact_check),
+              label: '引导式诊断',
+            ),
+            NavigationDestination(icon: Icon(Icons.settings), label: '设置'),
+          ],
+        ),
       ),
     );
   }

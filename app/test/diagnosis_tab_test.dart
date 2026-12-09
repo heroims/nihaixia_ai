@@ -25,6 +25,11 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('身体酸痛'));
     await tester.pump();
+    await tester.tap(find.text('头项强痛'));
+    await tester.pump();
+    expect(find.byIcon(Icons.check), findsNWidgets(2));
+    await tester.tap(find.text('下一步'));
+    await tester.pump();
     await tester.tap(find.text('口渴'));
     await tester.tap(find.text('整合症状并开始分析'));
     await tester.pumpAndSettle();
@@ -40,7 +45,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('不确定/跳过'));
     await tester.pump();
-    await tester.tap(find.text('都没有/跳过'));
+    await tester.tap(find.text('下一步'));
     await tester.pump();
 
     expect(find.text('整合症状并开始分析'), findsOneWidget);
@@ -59,15 +64,17 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('头项强痛'));
     await tester.pump();
+    await tester.tap(find.text('下一步'));
+    await tester.pump();
     await tester.tap(find.text('整合症状并开始分析'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('修改症状'));
     await tester.pump();
-    expect(find.text('4/4 还有口渴或发热吗？'), findsOneWidget);
+    expect(find.text('还有口渴或发热吗？'), findsOneWidget);
     await tester.tap(find.text('重新开始'));
     await tester.pump();
-    expect(find.text('1/4 您怕冷、怕风，还是怕热？'), findsOneWidget);
+    expect(find.text('您怕冷、怕风，还是怕热？'), findsOneWidget);
     expect(find.text('重新开始'), findsNothing);
   });
 }

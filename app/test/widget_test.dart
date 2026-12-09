@@ -17,15 +17,18 @@ void main() {
   });
 
   testWidgets('app pumps with in-memory db', (tester) async {
-    await tester.pumpWidget(NihaixiaApp(database: AppDatabase(NativeDatabase.memory())));
+    await tester.pumpWidget(
+        NihaixiaApp(database: AppDatabase(NativeDatabase.memory())));
     expect(find.text('自由问答'), findsOneWidget);
     expect(find.textContaining('仅供学习参考'), findsWidgets);
   });
 
-  testWidgets('memory db init degrades gracefully when llm resolve fails', (tester) async {
+  testWidgets('memory db init degrades gracefully when llm resolve fails',
+      (tester) async {
     // 带 db 会触发 _initLlm → resolve() → path_provider 在测试环境抛
     // MissingPluginException，应被 _initLlm 捕获并降级纯检索，不得有未处理异常。
-    await tester.pumpWidget(NihaixiaApp(database: AppDatabase(NativeDatabase.memory())));
+    await tester.pumpWidget(
+        NihaixiaApp(database: AppDatabase(NativeDatabase.memory())));
     // 让 _initLlm 的异常路径在测试体内完成，避免结束后的异步残留。
     await tester.pump();
     expect(find.text('自由问答'), findsOneWidget);
@@ -41,16 +44,19 @@ void main() {
         ]),
       ),
     ));
-    expect(find.text('（来源）'), findsOneWidget);
-    expect(find.text('· 神农本草经·甘草'), findsOneWidget);
-    expect(find.text('· 伤寒论·第1条'), findsOneWidget);
+    expect(find.text('参考出处'), findsOneWidget);
+    expect(find.text('甘草'), findsOneWidget);
+    expect(find.text('第1条'), findsOneWidget);
+    await tester.tap(find.text('第1条'));
+    await tester.pumpAndSettle();
+    expect(find.text('太阳之为病', findRichText: true), findsOneWidget);
   });
 
   testWidgets('SourceList with empty sources renders nothing', (tester) async {
     await tester.pumpWidget(const MaterialApp(
       home: Scaffold(body: SourceList(sources: [])),
     ));
-    expect(find.text('（来源）'), findsNothing);
+    expect(find.text('参考出处'), findsNothing);
   });
 
   testWidgets('settings tab accessible', (tester) async {

@@ -20,3 +20,4 @@ tools/out/
 # Superpowers scratch workspaces and visual brainstorming output
 .worktrees/
 .superpowers/
+.agents/

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'core/database.dart';
 import 'ui/home_page.dart';
+import 'ui/reading_theme.dart';
 
 class NihaixiaApp extends StatelessWidget {
   final AppDatabase? database;
@@ -10,7 +11,8 @@ class NihaixiaApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: '倪海厦中医问答',
-      theme: ThemeData(colorSchemeSeed: Colors.teal, useMaterial3: true),
+      debugShowCheckedModeBanner: false,
+      theme: buildReadingTheme(),
       home: HomePage(database: database),
     );
   }

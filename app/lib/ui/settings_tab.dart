@@ -30,6 +30,8 @@ class _SettingsTabState extends State<SettingsTab> {
   final _url = TextEditingController();
   final _key = TextEditingController();
   final _model = TextEditingController();
+  String? _urlError;
+  bool _saving = false;
   CloudConfig _cfg = const CloudConfig();
   InferenceMode _mode = InferenceMode.cloudFirst;
 
@@ -57,112 +59,140 @@ class _SettingsTabState extends State<SettingsTab> {
     }
   }
 
-  /// 切换推理模式：持久化并通知问答页重新接线。
-  Future<void> _changeMode(InferenceMode m) async {
-    setState(() => _mode = m);
-    await InferenceSettings.instance.setMode(m);
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已切换为「${m.label}」模式')));
+  @override
+  void dispose() {
+    _url.dispose();
+    _key.dispose();
+    _model.dispose();
+    super.dispose();
+  }
+
+  Future<void> _changeMode(InferenceMode mode) async {
+    setState(() => _mode = mode);
+    await InferenceSettings.instance.setMode(mode);
   }
 
   @override
   Widget build(BuildContext context) {
-    return ListView(padding: const EdgeInsets.all(16), children: [
-      const Text('推理模式', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-      const SizedBox(height: 8),
-      SegmentedButton<InferenceMode>(
-        segments: [
-          for (final m in InferenceMode.values)
-            ButtonSegment(value: m, label: Text(m.label)),
-        ],
-        selected: {_mode},
-        onSelectionChanged: (s) => unawaited(_changeMode(s.first)),
-      ),
-      const SizedBox(height: 4),
-      Text(_modeHint(_mode), style: const TextStyle(fontSize: 12, color: Colors.grey)),
-      const SizedBox(height: 8),
-      // 端侧模型真实加载状态：由问答页预热驱动，此处监听展示。
-      ListenableBuilder(
-        listenable: LocalModelState.instance,
-        builder: (context, _) {
-          final s = LocalModelState.instance;
-          final (status, icon, color) = switch (s.phase) {
-            LocalModelPhase.checking => ('检查中…', Icons.help_outline, Colors.grey),
-            LocalModelPhase.notInstalled => ('未安装', Icons.error_outline, Colors.orange),
-            LocalModelPhase.installedNotLoaded => ('已安装，未加载', Icons.schedule, Colors.grey),
-            LocalModelPhase.loading => ('加载中…', Icons.downloading, Colors.blue),
-            LocalModelPhase.loaded => ('已加载，可离线问答', Icons.check_circle, Colors.green),
-            LocalModelPhase.failed => ('加载失败', Icons.error, Colors.red),
-          };
-          return ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.memory),
-            title: Text('端侧模型：${LlmModelResolver.modelDisplayName}'),
-            subtitle: Text(s.phase == LocalModelPhase.failed && s.detail != null
-                ? '$status：${s.detail}'
-                : status),
-            trailing: Icon(icon, color: color),
-          );
-        },
-      ),
-      const Divider(),
-      // 云端配置区：是否使用云端完全由上方推理模式决定（唯一真相源），
-      // 此处只负责填写/保存连接配置，不再有独立启用开关。
-      ListenableBuilder(
-        listenable: InferenceSettings.instance,
-        builder: (context, _) {
-          final cloudActive = InferenceSettings.instance.mode ==
-              InferenceMode.cloudFirst;
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('云端连接（${cloudActive ? "当前模式使用云端" : "当前模式不使用云端"}）',
-                  style: const TextStyle(
-                      fontWeight: FontWeight.bold, fontSize: 16)),
-              const SizedBox(height: 8),
-              Text(
-                cloudActive
-                    ? '「云端优先」模式：问答优先走云端，失败自动落回端侧/检索。填好下方配置即可生效。'
-                    : '当前为「${InferenceSettings.instance.mode.label}」模式，问答不走云端；配置保留，切回「云端优先」后自动生效。配置齐全还可解锁拍照看舌象、Live 对话。',
-                style: const TextStyle(fontSize: 12, color: Colors.grey),
+    final theme = Theme.of(context);
+    final secondary = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      children: [
+        Text('推理模式', style: theme.textTheme.headlineSmall),
+        const SizedBox(height: 8),
+        RadioGroup<InferenceMode>(
+          groupValue: _mode,
+          onChanged: (mode) {
+            if (mode != null) unawaited(_changeMode(mode));
+          },
+          child: Column(children: [
+            for (final mode in InferenceMode.values)
+              RadioListTile<InferenceMode>(
+                contentPadding: EdgeInsets.zero,
+                value: mode,
+                title: Text(mode.label),
+                subtitle: Text(_modeHint(mode), style: secondary),
               ),
-            ],
-          );
-        },
-      ),
-      const SizedBox(height: 16),
-      TextField(controller: _url, decoration: const InputDecoration(labelText: 'Base URL', hintText: 'https://api.example.com/v1')),
-      const SizedBox(height: 8),
-      TextField(controller: _key, obscureText: true, decoration: const InputDecoration(labelText: 'API Key')),
-      const SizedBox(height: 8),
-      TextField(controller: _model, decoration: const InputDecoration(labelText: '模型名', hintText: cloudDefaultModel)),
-      const SizedBox(height: 8),
-      FilledButton(onPressed: _save, child: const Text('保存')),
-      const SizedBox(height: 8),
-      const Text('API Key 加密存储于本机（iOS Keychain / Android Keystore）',
-          style: TextStyle(fontSize: 12, color: Colors.grey)),
-      const Divider(),
-      const ListTile(
-        leading: Icon(Icons.info),
-        title: Text('关于'),
-        subtitle: Text('知识库：nihaixia（MulanPSL-2.0）\n仅用于中医学习与研究'),
-      ),
-    ]);
+          ]),
+        ),
+        const SizedBox(height: 8),
+        ListenableBuilder(
+          listenable: LocalModelState.instance,
+          builder: (context, _) {
+            final state = LocalModelState.instance;
+            final status = switch (state.phase) {
+              LocalModelPhase.checking => '检查中…',
+              LocalModelPhase.notInstalled => '未安装',
+              LocalModelPhase.installedNotLoaded => '已安装，未加载',
+              LocalModelPhase.loading => '加载中…',
+              LocalModelPhase.loaded => '已加载，可离线问答',
+              LocalModelPhase.failed => '加载失败',
+            };
+            final detail =
+                state.phase == LocalModelPhase.failed ? state.detail : null;
+            return ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text('端侧模型 · ${LlmModelResolver.modelDisplayName}'),
+              subtitle: Text(detail == null ? status : '$status：$detail'),
+            );
+          },
+        ),
+        const Divider(height: 32),
+        Text('云端连接', style: theme.textTheme.titleLarge),
+        const SizedBox(height: 8),
+        Text(
+          _mode == InferenceMode.cloudFirst
+              ? '填写兼容 OpenAI 的服务地址、密钥和模型名。'
+              : '当前使用「${_mode.label}」。连接配置会保留，切换到「云端优先」后生效。',
+          style: secondary,
+        ),
+        const SizedBox(height: 16),
+        TextField(
+          controller: _url,
+          readOnly: _saving,
+          keyboardType: TextInputType.url,
+          textInputAction: TextInputAction.next,
+          autocorrect: false,
+          onChanged: (_) {
+            if (_urlError != null) setState(() => _urlError = null);
+          },
+          decoration: InputDecoration(
+            labelText: 'Base URL',
+            hintText: 'https://api.example.com/v1',
+            errorText: _urlError,
+          ),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _key,
+          readOnly: _saving,
+          obscureText: true,
+          textInputAction: TextInputAction.next,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: const InputDecoration(labelText: 'API Key'),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _model,
+          readOnly: _saving,
+          autocorrect: false,
+          decoration: const InputDecoration(
+              labelText: '模型名', hintText: cloudDefaultModel),
+        ),
+        const SizedBox(height: 8),
+        Text('API Key 加密存储于本机', style: secondary),
+        const SizedBox(height: 12),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: FilledButton(
+            onPressed: _saving ? null : _save,
+            child: Text(_saving ? '正在保存…' : '保存连接'),
+          ),
+        ),
+        const Divider(height: 32),
+        Text('关于', style: theme.textTheme.titleMedium),
+        const SizedBox(height: 8),
+        Text('知识库：nihaixia（MulanPSL-2.0）\n仅用于中医学习与研究', style: secondary),
+      ],
+    );
   }
 
   static String _modeHint(InferenceMode m) => switch (m) {
-        InferenceMode.retrievalOnly => '直接返回知识库原文，无需任何模型，响应最快。',
-        InferenceMode.localLlm => '使用内置端侧模型归纳回答，完全离线。',
-        InferenceMode.cloudFirst => '优先云端模型，失败自动落回端侧/检索。',
+        InferenceMode.retrievalOnly => '直接查阅知识库原文。',
+        InferenceMode.localLlm => '在设备上归纳回答，可离线使用。',
+        InferenceMode.cloudFirst => '优先使用云端，失败后转为端侧模型或原文检索。',
       };
 
-  /// 保存表单：只写连接配置，不触碰任何启用语义（是否走云端由推理模式决定）。
-  void _save() {
+  Future<void> _save() async {
     final error = validateCloudUrl(_url.text);
     if (error != null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(error)));
+      setState(() => _urlError = error);
       return;
     }
     final model = _model.text.trim();
@@ -170,10 +200,20 @@ class _SettingsTabState extends State<SettingsTab> {
       baseUrl: _url.text.trim(),
       apiKey: _key.text.trim(),
       defaultModel: model.isEmpty ? cloudDefaultModel : model,
-      enabled: _cfg.enabled, // 遗留字段原样保留，不再驱动任何行为
+      enabled: _cfg.enabled,
     );
-    setState(() => _cfg = next);
-    unawaited(CloudConfigStore.save(next));
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已保存')));
+    FocusScope.of(context).unfocus();
+    setState(() => _saving = true);
+    var feedback = '连接已保存';
+    try {
+      await CloudConfigStore.save(next);
+      _cfg = next;
+    } catch (_) {
+      feedback = '连接配置保存失败，请重试。';
+    }
+    if (!mounted) return;
+    setState(() => _saving = false);
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(feedback)));
   }
 }

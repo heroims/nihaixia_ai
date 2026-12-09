@@ -32,10 +32,10 @@ class _DiagnosisTabState extends State<DiagnosisTab> {
   _DiagnosisPhase _phase = _DiagnosisPhase.editing;
 
   static const _questions = [
-    '1/4 您怕冷、怕风，还是怕热？',
-    '2/4 出汗情况？',
-    '3/4 有头项/颈项强痛或身体酸痛吗？',
-    '4/4 还有口渴或发热吗？',
+    '您怕冷、怕风，还是怕热？',
+    '出汗情况如何？',
+    '哪些部位有疼痛？',
+    '还有口渴或发热吗？',
   ];
 
   @override
@@ -60,7 +60,8 @@ class _DiagnosisTabState extends State<DiagnosisTab> {
       const DisclaimerBanner(),
       Expanded(
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          key: ValueKey((_phase, _q)),
+          padding: const EdgeInsets.all(20),
           children: [
             if (_phase == _DiagnosisPhase.editing) _buildQuestion(),
             if (_phase == _DiagnosisPhase.submitting) _buildSubmitting(),
@@ -74,33 +75,31 @@ class _DiagnosisTabState extends State<DiagnosisTab> {
 
   Widget _buildQuestion() {
     final isLast = _q == _questions.length - 1;
+    final theme = Theme.of(context);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Row(children: [
-        if (_q > 0)
-          IconButton(
-            tooltip: '返回上一问',
-            onPressed: () => setState(() => _q--),
-            icon: const Icon(Icons.arrow_back),
-          ),
-        Expanded(
-          child: Text(
-            _questions[_q],
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-          ),
-        ),
-      ]),
+      Text('第 ${_q + 1} 步，共 ${_questions.length} 步',
+          style: theme.textTheme.labelLarge
+              ?.copyWith(color: theme.colorScheme.primary)),
       const SizedBox(height: 8),
       LinearProgressIndicator(value: (_q + 1) / _questions.length),
+      const SizedBox(height: 20),
+      Text(_questions[_q], style: theme.textTheme.headlineSmall),
+      const SizedBox(height: 8),
+      if (_q >= 2) Text('可多选，没有相关症状时可直接继续。', style: theme.textTheme.bodySmall),
       const SizedBox(height: 12),
       ..._options(),
-      if (isLast) ...[
-        const SizedBox(height: 8),
+      const SizedBox(height: 16),
+      if (_q == 2)
         SizedBox(
           width: double.infinity,
-          child: FilledButton.icon(
+          child: FilledButton(onPressed: _next, child: const Text('下一步')),
+        ),
+      if (isLast) ...[
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton(
             onPressed: _hasSymptoms ? _submit : null,
-            icon: const Icon(Icons.auto_awesome),
-            label: const Text('整合症状并开始分析'),
+            child: const Text('整合症状并开始分析'),
           ),
         ),
         if (!_hasSymptoms)
@@ -111,14 +110,13 @@ class _DiagnosisTabState extends State<DiagnosisTab> {
           ),
       ],
       if (_q > 0)
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            onPressed: _restart,
-            icon: const Icon(Icons.refresh),
-            label: const Text('重新开始'),
+        Wrap(spacing: 8, children: [
+          TextButton(
+            onPressed: () => setState(() => _q--),
+            child: const Text('返回上一问'),
           ),
-        ),
+          TextButton(onPressed: _restart, child: const Text('重新开始')),
+        ]),
     ]);
   }
 
@@ -189,7 +187,7 @@ class _DiagnosisTabState extends State<DiagnosisTab> {
               () => _select(cold: ColdState.aversionToWind)),
           _choice('怕热', _input.cold == ColdState.aversionToHeat,
               () => _select(cold: ColdState.aversionToHeat)),
-          _choice('不确定/跳过', false, _next),
+          _choice('不确定/跳过', false, () => _select(cold: ColdState.unknown)),
         ];
       case 1:
         return [
@@ -197,13 +195,14 @@ class _DiagnosisTabState extends State<DiagnosisTab> {
               () => _select(sweat: SweatState.hasSweat)),
           _choice('没汗', _input.sweat == SweatState.noSweat,
               () => _select(sweat: SweatState.noSweat)),
-          _choice('不确定/跳过', false, _next),
+          _choice('不确定/跳过', false, () => _select(sweat: SweatState.unknown)),
         ];
       case 2:
         return [
-          _choice('头项强痛', _input.painNeck, () => _select(painNeck: true)),
-          _choice('身体酸痛', _input.bodyAche, () => _select(bodyAche: true)),
-          _choice('都没有/跳过', false, _next),
+          _choice('头项强痛', _input.painNeck,
+              () => _toggle(painNeck: !_input.painNeck)),
+          _choice('身体酸痛', _input.bodyAche,
+              () => _toggle(bodyAche: !_input.bodyAche)),
         ];
       default:
         return [
@@ -213,14 +212,26 @@ class _DiagnosisTabState extends State<DiagnosisTab> {
     }
   }
 
-  Widget _choice(String label, bool selected, VoidCallback onTap) => Card(
-        color: selected ? Theme.of(context).colorScheme.primaryContainer : null,
-        child: ListTile(
-          title: Text(label),
-          trailing: selected ? const Icon(Icons.check) : null,
-          onTap: onTap,
-        ),
-      );
+  Widget _choice(String label, bool selected, VoidCallback onTap) {
+    final theme = Theme.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: theme.dividerColor)),
+      ),
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+        title: Text(label),
+        trailing: Icon(selected
+            ? Icons.check
+            : _q < 2
+                ? Icons.chevron_right
+                : Icons.check_box_outline_blank),
+        selected: selected,
+        selectedTileColor: theme.colorScheme.primaryContainer,
+        onTap: onTap,
+      ),
+    );
+  }
 
   bool get _hasSymptoms =>
       _input.cold != ColdState.unknown ||
@@ -233,15 +244,13 @@ class _DiagnosisTabState extends State<DiagnosisTab> {
   void _select({
     SweatState? sweat,
     ColdState? cold,
-    bool? painNeck,
-    bool? bodyAche,
   }) {
     setState(() {
       _input = SymptomInput(
         sweat: sweat ?? _input.sweat,
         cold: cold ?? _input.cold,
-        painNeck: painNeck ?? _input.painNeck,
-        bodyAche: bodyAche ?? _input.bodyAche,
+        painNeck: _input.painNeck,
+        bodyAche: _input.bodyAche,
         thirst: _input.thirst,
         fever: _input.fever,
       );
@@ -249,12 +258,13 @@ class _DiagnosisTabState extends State<DiagnosisTab> {
     });
   }
 
-  void _toggle({bool? thirst, bool? fever}) => setState(() {
+  void _toggle({bool? painNeck, bool? bodyAche, bool? thirst, bool? fever}) =>
+      setState(() {
         _input = SymptomInput(
           sweat: _input.sweat,
           cold: _input.cold,
-          painNeck: _input.painNeck,
-          bodyAche: _input.bodyAche,
+          painNeck: painNeck ?? _input.painNeck,
+          bodyAche: bodyAche ?? _input.bodyAche,
           thirst: thirst ?? _input.thirst,
           fever: fever ?? _input.fever,
         );
@@ -320,25 +330,20 @@ class _DiagnosisTabState extends State<DiagnosisTab> {
       };
 
   Widget _channelChip(QaResult result) {
-    final (label, color) = switch (result.channel) {
-      'cloud' => ('云端模型', Colors.indigo),
-      'local' => ('端侧模型', Colors.teal),
-      _ => ('知识库检索', Colors.grey),
+    final label = switch (result.channel) {
+      'cloud' => '云端模型',
+      'local' => '端侧模型',
+      _ => '知识库检索',
     };
+    final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(children: [
-        Chip(
-            label: Text(label),
-            avatar: Icon(Icons.route, size: 16, color: color)),
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(label,
+            style: theme.textTheme.labelLarge
+                ?.copyWith(color: theme.colorScheme.primary)),
         if (result.channelNote != null)
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.only(left: 8),
-              child: Text(result.channelNote!,
-                  style: const TextStyle(fontSize: 11, color: Colors.orange)),
-            ),
-          ),
+          Text(result.channelNote!, style: theme.textTheme.bodySmall),
       ]),
     );
   }
