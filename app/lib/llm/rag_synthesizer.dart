@@ -1,4 +1,5 @@
 // app/lib/llm/rag_synthesizer.dart
+import 'package:nihaixia_app/core/request_cancellation.dart';
 import 'package:flutter/foundation.dart';
 import 'package:nihaixia_app/cloud/cloud_client.dart';
 import 'package:nihaixia_app/cloud/cloud_config.dart';
@@ -17,6 +18,16 @@ class SynthResult {
   final String? note;
 
   const SynthResult(this.text, this.channel, {this.note});
+}
+
+/// Essential conversation data does not fit the local prompt budget.
+class LocalConsultationContextLimit implements Exception {
+  const LocalConsultationContextLimit();
+}
+
+/// Local inference produced text, but none of it was usable as a reply.
+class LocalConsultationEmptyAnswer implements Exception {
+  const LocalConsultationEmptyAnswer();
 }
 
 /// RAG 合成器：把检索证据交给 LLM 归纳成回答。
@@ -57,24 +68,33 @@ class RagSynthesizer {
   Future<SynthResult?> synthesize({
     required String question,
     required List<String> evidences,
+    RequestCancellation? cancellation,
   }) async {
-    return generateInstruction(_buildPromptWithinBudget(question, evidences));
+    return generateInstruction(
+      _buildPromptWithinBudget(question, evidences),
+      cancellation: cancellation,
+    );
   }
 
   /// 执行问诊编排指令，复用云端优先与端侧降级。
-  Future<SynthResult?> generateInstruction(String instruction) async {
+  Future<SynthResult?> generateInstruction(
+    String instruction, {
+    String? Function(int maxChars)? localPrompt,
+    RequestCancellation? cancellation,
+  }) async {
+    cancellation?.check();
     if (instruction.length > 16000) {
       throw ArgumentError('问诊上下文超出预算，请开始新对话');
     }
     final local = llm;
     // 云端配置每次提问时实时读取，设置页保存后立即生效。
     final cfg = await (_cloudProvider?.call() ?? Future.value(cloud));
+    cancellation?.check();
     if ((cfg?.isConfigured ?? false) == false &&
         (local == null || !local.isAvailable)) {
       debugPrint('[RAG] synthesize: no channel available, return null');
       return null;
     }
-    final prompt = instruction;
 
     // 云端优先：快且质量高；失败不阻断，落回端侧（原因记入 note 供 UI 展示）。
     // 能走到这里说明接线时已处于云端优先模式，此处只看配置是否齐全。
@@ -82,10 +102,14 @@ class RagSynthesizer {
     if (cfg != null && cfg.isConfigured) {
       try {
         debugPrint('[RAG] using cloud (${cfg.defaultModel})');
-        final chat = _chatOverride ?? CloudClient.chat;
-        final out = await chat(cfg, [
-          {'role': 'user', 'content': prompt},
-        ]);
+        final messages = [
+          {'role': 'user', 'content': instruction},
+        ];
+        final override = _chatOverride;
+        final out = override == null
+            ? await CloudClient.chat(cfg, messages, cancellation: cancellation)
+            : await override(cfg, messages);
+        cancellation?.check();
         final answer = stripThink(out);
         if (answer.isNotEmpty) {
           debugPrint(
@@ -95,28 +119,36 @@ class RagSynthesizer {
         cloudError = '云端返回空内容';
         debugPrint('[RAG] $cloudError after strip, fallback to local');
       } catch (e) {
+        cancellation?.check();
         cloudError = e.toString();
         debugPrint('[RAG] cloud failed, fallback to local: $e');
       }
     }
 
     // 端侧通道。
-    if (local == null ||
-        !local.isAvailable ||
-        prompt.length > _maxPromptChars) {
+    if (local == null || !local.isAvailable) {
       debugPrint('[RAG] no local llm available, return null (degrade)');
       return null;
     }
-    final out = await local.generate(prompt);
+    final prompt =
+        localPrompt == null ? instruction : localPrompt(_maxPromptChars);
+    if (prompt == null || prompt.length > _maxPromptChars) {
+      if (localPrompt != null) throw const LocalConsultationContextLimit();
+      return null;
+    }
+    final out = await local.generate(prompt, cancellation: cancellation);
+    cancellation?.check();
     debugPrint('[RAG] synthesize: llm.generate returned outLen=${out?.length}');
-    // Qwen3 默认输出  推理块，正文在其后；剥离后才是给用户的回答。
     final answer = stripThink(out ?? '');
     // 空/空白输出视为不可用（Task 19 Important #2）：LLM 可能只回换行/占位符，
     // 或生成被截断在思考块内（剥离后为空），QaService 据此走检索原文降级，
     // 不让空串冒充回答。
     if (answer.isEmpty) {
       debugPrint(
-          '[RAG] synthesize: empty output after strip, return null (degrade)');
+          '[RAG] synthesize: no usable local reply after removing reasoning');
+      if (localPrompt != null && out != null && out.trim().isNotEmpty) {
+        throw const LocalConsultationEmptyAnswer();
+      }
       return null;
     }
     debugPrint('[RAG] synthesize: done, output=${_preview(answer)}');

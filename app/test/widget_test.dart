@@ -16,6 +16,33 @@ void main() {
     expect(find.textContaining('仅供学习参考'), findsWidgets);
   });
 
+  testWidgets('三页在窄屏和大字体下仍可操作', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+    await tester.pumpWidget(const NihaixiaApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('小柴胡汤什么时候用？'));
+    await tester.pumpAndSettle();
+    final input = tester.widget<TextField>(find.byType(TextField));
+    expect(input.controller?.text, '小柴胡汤什么时候用？');
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('引导式诊断'));
+    await tester.pumpAndSettle();
+    expect(find.text('怕冷'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    expect(find.text('推理模式'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('app pumps with in-memory db', (tester) async {
     await tester.pumpWidget(
         NihaixiaApp(database: AppDatabase(NativeDatabase.memory())));

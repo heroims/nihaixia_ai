@@ -1,4 +1,5 @@
 // app/lib/llm/llm_service.dart
+import 'package:nihaixia_app/core/request_cancellation.dart';
 import 'package:flutter/foundation.dart';
 import 'dart:io';
 
@@ -53,22 +54,29 @@ class LlmService {
     }
   }
 
-  Future<String?> generate(String prompt) async {
+  Future<String?> generate(String prompt,
+      {RequestCancellation? cancellation}) async {
+    cancellation?.check();
     if (!isAvailable) {
-      debugPrint('[LLM] generate: NOT available (failed=$_failed exists=${File(modelPath).existsSync()}), return null');
+      debugPrint(
+          '[LLM] generate: NOT available (failed=$_failed exists=${File(modelPath).existsSync()}), return null');
       return null;
     }
     try {
       _runner ??= LlmRunner();
       await _runner!.ensureLoaded(modelPath: modelPath, nCtx: ctxSize);
       _loaded = true;
+      cancellation?.check();
       debugPrint('[LLM] generate: calling runner, promptLen=${prompt.length}');
-      // 端侧模型生成较慢（物理机实测 0.8-5 tok/s），300s 容易在思考阶段被截断，
-      // 扩到 600s 以容纳 Qwen3 的完整推理链。
-      final out = await _runner!.generate(prompt, timeout: const Duration(seconds: 600));
+      // 慢速设备仍需要充足时间完成端侧生成。
+      final out = await _runner!.generate(prompt,
+          timeout: const Duration(seconds: 600), cancellation: cancellation);
       debugPrint('[LLM] generate: runner returned outLen=${out.length}');
       return out;
+    } on RequestCancelled {
+      rethrow;
     } catch (e) {
+      cancellation?.check();
       debugPrint('[LLM] generate: ERROR $e, mark failed');
       _loadError = e.toString();
       final r = _runner;

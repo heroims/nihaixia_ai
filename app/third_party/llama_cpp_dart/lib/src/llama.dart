@@ -47,6 +47,8 @@ class Llama {
   /// Cursor position in the token list. Default is 0.
   int cursor = 0;
 
+  int get contextCapacity => lib.llama_n_ctx(context);
+
   /// set llama.cpp library path
   static String? libraryPath = Platform.isAndroid
       ? "libllama.so"
@@ -158,7 +160,7 @@ class Llama {
     _pendingBytes.clear();
 
     if (length != -1) {
-      int nCtx = lib.llama_n_ctx(context);
+      int nCtx = contextCapacity;
       int nKvReq = tokensList.length + (length - tokensList.length);
 
       if (nKvReq > nCtx) {
@@ -169,7 +171,7 @@ class Llama {
     // 硬性上下文守卫：原检查在首次调用时被跳过（length == -1），超长
     // prompt 会写爆按 nCtx 分配的 batch 缓冲区导致原生堆溢出崩溃。
     // 这里无条件校验，把原生崩溃转为可被上层捕获降级的 Dart 异常。
-    final nCtxHard = lib.llama_n_ctx(context);
+    final nCtxHard = contextCapacity;
     if (tokensList.length + 8 > nCtxHard) {
       throw Exception(
           "prompt too long: ${tokensList.length} tokens > n_ctx $nCtxHard");
@@ -193,9 +195,12 @@ class Llama {
   /// Generates and returns the next token in the sequence based on the current context.
   ///
   /// This function handles the selection and decoding of the next token.
-  /// Returns a tuple with the generated text and a boolean indicating if the end-of-sequence token is reached.
-  /// An exception is thrown if llama_decode fails during processing.
+  /// Returns generated text and whether the sequence or context has ended.
+  /// Unexpected decoder failures still throw.
   (String, bool) getNext() {
+    final capacity = contextCapacity;
+    if (cursor >= capacity) return ('', true);
+
     // Allocate memory for the new token ID.
     Pointer<Int32> newTokenId = calloc<Int32>();
 
@@ -262,21 +267,20 @@ class Llama {
     batch.n_tokens = 0;
     batchAdd(batch, newTokenId.value, cursor, [0], true);
 
-    // Update the last tokens list.
-    lastTokens.add(newTokenId.value);
-
-    // Increment the counters.
-    cursor++;
-
-    // Process the next token.
-    if (lib.llama_decode(context, batch) != 0) {
-      throw Exception("Failed to evaluate Llama!");
-    }
-
-    // Free allocated memory.
+    final decodeStatus = lib.llama_decode(context, batch);
+    final sampledToken = newTokenId.value;
     calloc.free(newTokenId);
     calloc.free(candidates);
     calloc.free(candidatesP);
+
+    // llama.cpp returns 1 when no KV slot can fit this batch.
+    if (decodeStatus == 1) return ('', true);
+    if (decodeStatus != 0) {
+      throw StateError(
+          'llama_decode failed (code $decodeStatus, position $cursor/$capacity)');
+    }
+    lastTokens.add(sampledToken);
+    cursor++;
 
     // Return the generated text and whether the EOS token was reached.
     return (newTokenStr, isEOSToken);

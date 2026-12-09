@@ -1,5 +1,9 @@
 // app/test/cloud_test.dart
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:nihaixia_app/cloud/cloud_config.dart';
 import 'package:nihaixia_app/cloud/cloud_client.dart';
@@ -43,24 +47,65 @@ void main() {
 
   test('构造 OpenAI 兼容 chat 请求体', () {
     const cfg = CloudConfig(baseUrl: 'https://api.example.com/v1', apiKey: 'k');
-    final body = CloudClient.buildChatBody(cfg, messages: [
-      {'role': 'user', 'content': '你好'},
-    ], stream: false);
+    final body = CloudClient.buildChatBody(cfg,
+        messages: [
+          {'role': 'user', 'content': '你好'},
+        ],
+        stream: false);
     expect(body['model'], 'agnes-2.0-flash');
     expect(body['messages'], isA<List>());
   });
 
+  for (final headersReceived in [false, true]) {
+    final expectedStage = headersReceived ? '读取响应正文' : '等待响应头';
+    test('云端超时可定位到$expectedStage', () async {
+      final headers = Completer<http.StreamedResponse>();
+      final body = StreamController<List<int>>();
+      final client = MockClient.streaming((_, __) => headers.future);
+      if (headersReceived) {
+        headers.complete(http.StreamedResponse(body.stream, 200));
+      }
+      try {
+        await http.runWithClient(
+          () => expectLater(
+            CloudClient.chat(
+              const CloudConfig(
+                  baseUrl: 'https://example.com/v1', apiKey: 'test'),
+              [
+                {'role': 'user', 'content': 'test'}
+              ],
+              timeout: const Duration(milliseconds: 20),
+            ),
+            throwsA(predicate((error) => '$error'.contains(expectedStage))),
+          ),
+          () => client,
+        );
+      } finally {
+        if (!headers.isCompleted) {
+          headers.complete(http.StreamedResponse(const Stream.empty(), 200));
+        }
+        unawaited(body.close());
+      }
+    });
+  }
+
   test('buildChatBody 支持自定义 model 覆盖', () {
     const cfg = CloudConfig(baseUrl: 'https://api.example.com/v1', apiKey: 'k');
     final body = CloudClient.buildChatBody(cfg,
-        messages: [{'role': 'user', 'content': '你好'}], model: 'custom-model');
+        messages: [
+          {'role': 'user', 'content': '你好'}
+        ],
+        model: 'custom-model');
     expect(body['model'], 'custom-model');
   });
 
   test('endpoint 拼接去尾部/首部斜杠', () {
-    const cfg = CloudConfig(baseUrl: 'https://api.example.com/v1///', apiKey: 'k');
-    expect(CloudClient.endpoint(cfg, 'chat/completions'), 'https://api.example.com/v1/chat/completions');
-    expect(CloudClient.endpoint(cfg, '/chat/completions'), 'https://api.example.com/v1/chat/completions');
+    const cfg =
+        CloudConfig(baseUrl: 'https://api.example.com/v1///', apiKey: 'k');
+    expect(CloudClient.endpoint(cfg, 'chat/completions'),
+        'https://api.example.com/v1/chat/completions');
+    expect(CloudClient.endpoint(cfg, '/chat/completions'),
+        'https://api.example.com/v1/chat/completions');
   });
 
   test('CloudConfigStore 保存加载字段完整往返', () async {
@@ -78,7 +123,8 @@ void main() {
   });
 
   test('遗留 enabled 字段仅影响 isEnabled，不再门控拍照/Live（模式为唯一真相源）', () {
-    const cfg = CloudConfig(baseUrl: 'https://api.example.com/v1', apiKey: 'k', enabled: false);
+    const cfg = CloudConfig(
+        baseUrl: 'https://api.example.com/v1', apiKey: 'k', enabled: false);
     expect(cfg.isEnabled, false);
     // 拍照/Live 只看配置是否齐全；是否走云端问答由推理模式决定。
     expect(CloudClient.isPhotoEnabled(cfg), true);
@@ -96,7 +142,8 @@ void main() {
     await CloudConfigStore.save(on);
     expect((await CloudConfigStore.load()).isEnabled, true);
 
-    const off = CloudConfig(baseUrl: 'https://api.example.com/v1', apiKey: 'k', enabled: false);
+    const off = CloudConfig(
+        baseUrl: 'https://api.example.com/v1', apiKey: 'k', enabled: false);
     await CloudConfigStore.save(off);
     final reloaded = await CloudConfigStore.load();
     expect(reloaded.enabled, false);
@@ -105,7 +152,8 @@ void main() {
   });
 
   test('API Key 存入安全存储而非 SharedPreferences 明文', () async {
-    const cfg = CloudConfig(baseUrl: 'https://api.example.com/v1', apiKey: 'secret-key');
+    const cfg = CloudConfig(
+        baseUrl: 'https://api.example.com/v1', apiKey: 'secret-key');
     await CloudConfigStore.save(cfg);
     // 安全存储里有。
     expect(secure.values['cloud_api_key_secure'], 'secret-key');

@@ -1,3 +1,4 @@
+import 'package:nihaixia_app/core/request_cancellation.dart';
 import 'package:flutter/foundation.dart';
 import 'package:nihaixia_app/core/database.dart';
 import 'package:nihaixia_app/core/models.dart';
@@ -41,7 +42,12 @@ class QaService {
 
   QaService(this.db, {this.synthesizer});
 
-  Future<QaResult> answer(String query, {String? retrievalQuery}) async {
+  Future<QaResult> answer(
+    String query, {
+    String? retrievalQuery,
+    RequestCancellation? cancellation,
+  }) async {
+    cancellation?.check();
     final searchQuery = retrievalQuery?.trim().isNotEmpty == true
         ? retrievalQuery!.trim()
         : query;
@@ -52,16 +58,18 @@ class QaService {
         final structured = await _answerStructured(
           searchQuery,
           synthesisQuery: query,
+          cancellation: cancellation,
         );
         if (structured != null) return structured;
       }
       final hits = await Searcher.searchByQuery(db, searchQuery);
+      cancellation?.check();
       if (hits.isNotEmpty) {
         // RAG 合成：子串与结构化路径共用 [_synthesize]。命中证据后若合成器
         // 可用且产出非空，用其产出自然语言回答；空/空白/异常输出一律走下方
         // 原文降级——降级链必须完整：合成器异常不得跳到外层 catch 变成
         // 『检索出现异常』（那是检索层错误才用的文案）。
-        final synthesized = await _synthesize(query, hits);
+        final synthesized = await _synthesize(query, hits, cancellation);
         if (synthesized != null) return synthesized;
         // fallback：body-only 答案，直接拼接命中文本，出处由 QaResult.sources 结构
         // 性承载，QaTab 用 SourceList 渲染，不再把（来源）内嵌进 answer 字符串（T18-4）。
@@ -76,6 +84,7 @@ class QaService {
       }
       return QaResult(hasAnswer: false, answer: AnswerAssembler.formatEmpty());
     } catch (e) {
+      cancellation?.check();
       debugPrint('[QaService] answer failed: $e');
       return const QaResult(hasAnswer: false, answer: '检索出现异常，请重试。');
     }
@@ -84,19 +93,26 @@ class QaService {
   /// RAG 合成尝试：synthesizer 可用且产出非空 → 返回合成答案（含来源标注）；
   /// 否则返回 null 由调用方走各自的原文降级。合成器异常与空输出同等处理
   /// （降级链完整）。
-  Future<QaResult?> _synthesize(String query, List<SearchHit> sources) async {
+  Future<QaResult?> _synthesize(
+    String query,
+    List<SearchHit> sources,
+    RequestCancellation? cancellation,
+  ) async {
+    cancellation?.check();
     final synth = synthesizer;
     if (synth == null || !synth.enabled) return null;
     SynthResult? out;
     try {
       out = await synth.synthesize(
         question: query,
+        cancellation: cancellation,
         evidences: sources
             .take(8)
             .map((h) => '${h.source}·${h.heading}：${h.text}')
             .toList(),
       );
     } catch (e) {
+      cancellation?.check();
       debugPrint('[QaService] synthesizer failed, degrade to body: $e');
     }
     if (out == null || out.text.trim().isEmpty) return null;
@@ -124,12 +140,14 @@ class QaService {
   Future<QaResult?> _answerStructured(
     String query, {
     String? synthesisQuery,
+    RequestCancellation? cancellation,
   }) async {
     final herbs = <Herb>[];
     final formulas = <Formula>[];
     final tiaoWen = <TiaoWenData>[];
     final keywords = <String>[query, ...QueryTerms.extract(query).andTerms];
     for (final kw in keywords) {
+      cancellation?.check();
       herbs.addAll(await StructuredQueries.findHerbs(db, kw));
       formulas.addAll(await StructuredQueries.findFormulas(db, kw));
       tiaoWen.addAll(await StructuredQueries.findTiaoWen(db, kw));
@@ -171,7 +189,8 @@ class QaService {
     ];
 
     // 结构化命中后先尝试 RAG 合成；失败/不可用再走原文 dump 降级。
-    final synthesized = await _synthesize(synthesisQuery ?? query, sources);
+    final synthesized =
+        await _synthesize(synthesisQuery ?? query, sources, cancellation);
     if (synthesized != null) return synthesized;
 
     final text = buf.toString().trim();

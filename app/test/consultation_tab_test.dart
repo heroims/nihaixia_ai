@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,6 +18,44 @@ class TestSession extends InferenceSession {
 }
 
 void main() {
+  testWidgets('停止后立即能提问，旧请求返回也不会覆盖新回复', (tester) async {
+    final db = AppDatabase(NativeDatabase.memory());
+    final slow = Completer<String>();
+    var calls = 0;
+    final session = TestSession(QaService(db,
+        synthesizer: RagSynthesizer(
+          null,
+          cloud: const CloudConfig(baseUrl: 'https://example.com', apiKey: 'k'),
+          chatOverride: (_, __) async => calls++ == 0
+              ? await slow.future
+              : '{"action":"ask","text":"新的回复"}',
+        )));
+    await tester
+        .pumpWidget(MaterialApp(home: Scaffold(body: QaTab(session: session))));
+    await tester.enterText(find.byType(TextField), '第一个问题');
+    await tester.pump();
+    await tester.tap(find.text('问'));
+    await tester.pump();
+    await tester.tap(find.text('停止'));
+    await tester.pump();
+    expect(find.text('已停止'), findsOneWidget);
+    expect(find.text('第一个问题'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), '第二个问题');
+    await tester.pump();
+    await tester.tap(find.text('问'));
+    await tester.pumpAndSettle();
+    expect(find.text('新的回复'), findsOneWidget);
+
+    slow.complete('{"action":"final","text":"过期回复"}');
+    await tester.pumpAndSettle();
+    expect(find.text('过期回复'), findsNothing);
+    expect(find.text('新的回复'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await session.disposeAsync();
+    await db.close();
+  });
+
   testWidgets('聊天保留历史、显示确认按钮并支持新对话', (tester) async {
     final db = AppDatabase(NativeDatabase.memory());
     var calls = 0;
@@ -31,10 +71,12 @@ void main() {
     await tester
         .pumpWidget(MaterialApp(home: Scaffold(body: QaTab(session: session))));
     await tester.enterText(find.byType(TextField), '我怕冷');
+    await tester.pump();
     await tester.tap(find.text('问'));
     await tester.pumpAndSettle();
     expect(find.text('持续多久？'), findsOneWidget);
     await tester.enterText(find.byType(TextField), '两天');
+    await tester.pump();
     await tester.tap(find.text('问'));
     await tester.pumpAndSettle();
     expect(find.text('我怕冷'), findsOneWidget);

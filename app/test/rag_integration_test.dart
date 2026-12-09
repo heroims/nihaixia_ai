@@ -1,4 +1,5 @@
 // hide matcher 同名 API：测试断言用 flutter_test 导出的 isNull/isNotNull。
+import 'package:nihaixia_app/core/request_cancellation.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -25,7 +26,8 @@ class _FakeLlmService extends LlmService {
   bool get isAvailable => available;
 
   @override
-  Future<String?> generate(String prompt) async {
+  Future<String?> generate(String prompt,
+      {RequestCancellation? cancellation}) async {
     callCount++;
     lastPrompt = prompt;
     if (throwOnGenerate) throw StateError('模拟 LLM 推理异常');
@@ -227,7 +229,8 @@ void main() {
     final llm = _FakeLlmService('端侧回答');
     const cfg = CloudConfig(baseUrl: 'https://api.example.com/v1', apiKey: 'k');
     var cloudCalls = 0;
-    final synth = RagSynthesizer(llm, cloud: cfg, chatOverride: (c, msgs) async {
+    final synth =
+        RagSynthesizer(llm, cloud: cfg, chatOverride: (c, msgs) async {
       cloudCalls++;
       return '<think>推理</think>云端回答';
     });
@@ -245,8 +248,8 @@ void main() {
   test('超长证据被截断到上下文预算内（回归：超长 prompt 原生崩溃）', () async {
     const cfg = CloudConfig(baseUrl: 'https://api.example.com/v1', apiKey: 'k');
     String? captured;
-    final synth = RagSynthesizer(null, cloud: cfg,
-        chatOverride: (c, msgs) async {
+    final synth =
+        RagSynthesizer(null, cloud: cfg, chatOverride: (c, msgs) async {
       captured = msgs.first['content'];
       return '云端回答';
     });
@@ -271,7 +274,8 @@ void main() {
 
     final llm = _FakeLlmService('端侧回答');
     const cfg = CloudConfig(baseUrl: 'https://api.example.com/v1', apiKey: 'k');
-    final synth = RagSynthesizer(llm, cloud: cfg, chatOverride: (c, msgs) async {
+    final synth =
+        RagSynthesizer(llm, cloud: cfg, chatOverride: (c, msgs) async {
       throw Exception('网络错误');
     });
     final r = await QaService(db, synthesizer: synth).answer('什么是法于阴阳');
@@ -294,7 +298,8 @@ void main() {
         ));
 
     const cfg = CloudConfig(baseUrl: 'https://api.example.com/v1', apiKey: 'k');
-    final synth = RagSynthesizer(null, cloud: cfg, chatOverride: (c, msgs) async {
+    final synth =
+        RagSynthesizer(null, cloud: cfg, chatOverride: (c, msgs) async {
       return '纯云端回答';
     });
     final r = await QaService(db, synthesizer: synth).answer('什么是法于阴阳');
@@ -314,7 +319,8 @@ void main() {
         ));
 
     final llm = _FakeLlmService('端侧回答');
-    final r = await QaService(db, synthesizer: RagSynthesizer(llm)).answer('什么是法于阴阳');
+    final r =
+        await QaService(db, synthesizer: RagSynthesizer(llm)).answer('什么是法于阴阳');
 
     expect(r.channel, 'local');
     expect(r.channelNote, isNull);
@@ -338,17 +344,20 @@ void main() {
     final llm = _FakeLlmService('端侧回答');
     var providerCalls = 0;
     CloudConfig? current; // 初始未配置
-    final synth = RagSynthesizer(llm, cloudProvider: () async {
-      providerCalls++;
-      return current;
-    }, chatOverride: (c, msgs) async => '云端回答');
+    final synth = RagSynthesizer(llm,
+        cloudProvider: () async {
+          providerCalls++;
+          return current;
+        },
+        chatOverride: (c, msgs) async => '云端回答');
 
     // 第一次：无云端 → 走端侧
     final r1 = await QaService(db, synthesizer: synth).answer('什么是法于阴阳');
     expect(r1.answer, '端侧回答');
 
     // 用户在设置页保存云端配置后
-    current = const CloudConfig(baseUrl: 'https://api.example.com/v1', apiKey: 'k');
+    current =
+        const CloudConfig(baseUrl: 'https://api.example.com/v1', apiKey: 'k');
 
     // 第二次：立即走云端，无需重建合成器
     final r2 = await QaService(db, synthesizer: synth).answer('什么是法于阴阳');

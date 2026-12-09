@@ -1,3 +1,4 @@
+import 'package:nihaixia_app/core/request_cancellation.dart';
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,7 +16,8 @@ class _PromptCaptureLlm extends LlmService {
   bool get isAvailable => true;
 
   @override
-  Future<String?> generate(String value) async {
+  Future<String?> generate(String value,
+      {RequestCancellation? cancellation}) async {
     prompt = value;
     return '诊断合成结果';
   }

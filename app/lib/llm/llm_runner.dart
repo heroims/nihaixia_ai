@@ -1,5 +1,6 @@
 // app/lib/llm/llm_runner.dart
 // ignore_for_file: avoid_print
+import 'package:nihaixia_app/core/request_cancellation.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' as ffi;
@@ -26,9 +27,19 @@ class LlmRunner {
   bool _loaded = false;
   bool _disposed = false;
   int _nextId = 0;
+  Future<void>? _loading;
+  Future<void>? _stopping;
 
   /// 在后台 isolate 中加载模型。失败（含 native 库缺失）抛出异常。
   Future<void> ensureLoaded({
+    required String modelPath,
+    int nCtx = 4096,
+    double temp = 0.3,
+  }) =>
+      _loading ??= _ensureLoaded(modelPath: modelPath, nCtx: nCtx, temp: temp)
+          .whenComplete(() => _loading = null);
+
+  Future<void> _ensureLoaded({
     required String modelPath,
     int nCtx = 4096,
     double temp = 0.3,
@@ -46,7 +57,7 @@ class LlmRunner {
       try {
         _port = await _boot.future.timeout(const Duration(seconds: 10));
         print('[LLM] isolate booted');
-      }       on TimeoutException {
+      } on TimeoutException {
         // 启动超时：清空本次启动状态并换新 completer，令下次 ensureLoaded
         // 走全新 isolate，避免挂在永不完成的 _boot 上。此时日志桥尚未安装
         // （延迟到首次 load 才注册），强杀无悬垂回调风险。
@@ -70,7 +81,8 @@ class LlmRunner {
     });
     try {
       await done.future.timeout(const Duration(seconds: 120));
-      print('[LLM] ensureLoaded: load returned in ${sw.elapsedMilliseconds}ms, error=$_loadError');
+      print(
+          '[LLM] ensureLoaded: load returned in ${sw.elapsedMilliseconds}ms, error=$_loadError');
     } on TimeoutException {
       print('[LLM] ensureLoaded: load TIMEOUT after 120s');
       rethrow;
@@ -88,7 +100,13 @@ class LlmRunner {
   Future<String> generate(
     String prompt, {
     Duration timeout = const Duration(seconds: 300),
+    RequestCancellation? cancellation,
   }) async {
+    cancellation?.check();
+    // The UI can start another turn before the worker has finished stopping.
+    final stopping = _stopping;
+    if (stopping != null) await stopping;
+    cancellation?.check();
     final port = _port;
     if (port == null || !_loaded) throw StateError('模型未加载');
     final id = _nextId++;
@@ -97,17 +115,29 @@ class LlmRunner {
     final sw = Stopwatch()..start();
     print('[LLM] generate: id=$id promptLen=${prompt.length}');
     port.send({'cmd': 'generate', 'id': id, 'prompt': prompt});
+    if (cancellation != null) {
+      unawaited(cancellation.whenCancelled.then((_) {
+        if (!_pending.containsKey(id)) return;
+        // Wait for the worker to finish clearing the model's context before
+        // admitting the next request. Do not count this stop as a model error.
+        _stopping = completer.future.then<void>((_) {}, onError: (Object _) {});
+        port.send({'cmd': 'stop', 'id': id});
+      }));
+    }
     try {
       final out = await completer.future.timeout(timeout, onTimeout: () {
         print('[LLM] generate: id=$id TIMEOUT after ${timeout.inSeconds}s');
         port.send({'cmd': 'stop', 'id': id});
+        cancellation?.check();
         final p = _pending.remove(id);
         return p?.buffer.toString() ?? '';
       });
-      print('[LLM] generate: id=$id done in ${sw.elapsedMilliseconds}ms, outLen=${out.length}');
+      cancellation?.check();
+      print(
+          '[LLM] generate: id=$id done in ${sw.elapsedMilliseconds}ms, outLen=${out.length}');
       return out;
     } catch (e) {
-      _pending.remove(id);
+      if (cancellation?.isCancelled != true) _pending.remove(id);
       print('[LLM] generate: id=$id ERROR: $e');
       rethrow;
     }
@@ -225,7 +255,8 @@ void _bridgeLlamaLogs() {
   }
 }
 
-void _onLlamaLog(int level, ffi.Pointer<ffi.Char> text, ffi.Pointer<ffi.Void> _) {
+void _onLlamaLog(
+    int level, ffi.Pointer<ffi.Char> text, ffi.Pointer<ffi.Void> _) {
   final bytes = <int>[];
   var i = 0;
   while (true) {
@@ -281,7 +312,8 @@ class _IsolateHost {
             ctx,
             sampler,
           );
-          print('[LLM:iso] load: Llama constructed in ${sw.elapsedMilliseconds}ms');
+          print(
+              '[LLM:iso] load: Llama constructed in ${sw.elapsedMilliseconds}ms');
           mainPort.send({'type': 'loaded'});
         } catch (e) {
           print('[LLM:iso] load: ERROR $e');
@@ -340,9 +372,13 @@ class _IsolateHost {
 
   Future<void> _generate(Llama llama, int id, String prompt) async {
     try {
+      // Match the bundled Qwen3.5 GGUF template with thinking disabled.
       llama.setPrompt(
-          '<|im_start|>user\n$prompt<|im_end|>\n<|im_start|>assistant\n');
-      print('[LLM:iso] generate $id: start');
+        '<|im_start|>user\n$prompt<|im_end|>\n<|im_start|>assistant\n'
+        '<think>\n\n</think>\n\n',
+      );
+      print('[LLM:iso] generate $id: start '
+          'promptTokens=${llama.cursor} context=${llama.contextCapacity}');
       final sw = Stopwatch()..start();
       var tokens = 0;
       var lastReport = Stopwatch()..start();
@@ -362,8 +398,10 @@ class _IsolateHost {
         if (done) break;
         await Future<void>.delayed(Duration.zero);
       }
+      final usedContext = llama.cursor;
       llama.clear();
-      print('[LLM:iso] generate $id: done ${sw.elapsedMilliseconds}ms tokens=$tokens');
+      print(
+          '[LLM:iso] generate $id: done ${sw.elapsedMilliseconds}ms tokens=$tokens contextUsed=$usedContext');
       mainPort.send({'type': 'done', 'id': id});
     } catch (e) {
       print('[LLM:iso] generate $id: ERROR $e');
