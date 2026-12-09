@@ -72,6 +72,40 @@ void main() {
     expect(session.messages.last.text, summary);
   });
 
+  test('核对正文允许反斜杠后紧接实际换行', () async {
+    const summary = '已收集到以下信息：\n1. 头痛三天';
+    final raw = jsonEncode({'action': 'confirm', 'text': summary})
+        .replaceAll(r'\n', r'\' '\n');
+    final session = ConsultationSession(
+      synthesize: (_, __, ___) async => SynthResult(raw, 'local'),
+      retrieve: (_) async => throw StateError('核对动作不应发起检索'),
+    );
+    await session.send('我头痛三天');
+    expect(session.stage, ConsultationStage.confirming);
+    expect(session.messages.last.text, summary);
+  });
+
+  test('端侧动作截断时用同一轮上下文重试一次', () async {
+    var calls = 0;
+    var retryPrompt = '';
+    final session = ConsultationSession(
+      synthesize: (_, localPrompt, __) async {
+        if (++calls == 1) {
+          return const SynthResult('{"action":"confirm","text":"未闭合', 'local');
+        }
+        retryPrompt = localPrompt(3000)!;
+        return const SynthResult(
+            '{"action":"confirm","text":"请核对信息"}', 'local');
+      },
+      retrieve: (_) async => throw StateError('核对动作不应发起检索'),
+    );
+    await session.send('我头痛三天');
+    expect(calls, 2);
+    expect(retryPrompt, contains('单行标准 JSON'));
+    expect(session.stage, ConsultationStage.confirming);
+    expect(session.messages.map((m) => m.text), ['我头痛三天', '请核对信息']);
+  });
+
   test('无法解析的问诊动作提示格式错误并保留原话', () async {
     final session = ConsultationSession(
       synthesize: (_, __, ___) async =>

@@ -1,6 +1,7 @@
 import 'package:nihaixia_app/core/request_cancellation.dart';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:nihaixia_app/core/models.dart';
 import 'package:nihaixia_app/llm/rag_synthesizer.dart';
 import 'qa_service.dart';
@@ -83,6 +84,7 @@ class ConsultationSession {
       final turnHits = <SearchHit>{};
       var retryingFollowUp = false;
       var retryingConfirmation = false;
+      var retryingFormat = false;
       for (var step = 0; step < _maxActions; step++) {
         final searchGuidance = step == _maxActions - 1
             ? '\n这是本轮最后一步，请用已有资料回复或追问，不要继续检索。'
@@ -96,12 +98,27 @@ class ConsultationSession {
             maxChars,
             searchGuidance: searchGuidance,
             retryingFollowUp: retryingFollowUp,
+            retryingFormat: retryingFormat,
           ),
           request,
         ));
         request.check();
         if (out == null) throw StateError('模型不可用');
-        final data = _decodeAction(out.text);
+        final Map<String, dynamic> data;
+        try {
+          data = _decodeAction(out.text);
+        } on FormatException catch (error) {
+          debugPrint('[Consultation] Invalid action JSON: '
+              'channel=${out.channel}, offset=${error.offset}, '
+              'length=${out.text.length}');
+          if (out.channel == 'local' &&
+              !retryingFormat &&
+              step < _maxActions - 1) {
+            retryingFormat = true;
+            continue;
+          }
+          rethrow;
+        }
         final action = data['action'];
         if (action == 'search') {
           final rawQuery = data['query'];
@@ -259,7 +276,15 @@ class ConsultationSession {
       // Keep structural whitespace and already escaped characters intact.
       final repaired = text.replaceAllMapped(
         RegExp(r'"(?:[^"\\]|\\[\s\S])*"'),
-        (match) => match[0]!.replaceAll('\r', r'\r').replaceAll('\n', r'\n'),
+        (match) => match[0]!.replaceAllMapped(
+          RegExp(r'\\(\r\n|[\r\n])|\\[\s\S]|(\r\n|[\r\n])'),
+          (part) => switch (part[1] ?? part[2]) {
+            '\r\n' => r'\r\n',
+            '\r' => r'\r',
+            '\n' => r'\n',
+            _ => part[0]!,
+          },
+        ),
       );
       if (repaired == text) rethrow;
       return jsonDecode(repaired);
@@ -279,10 +304,13 @@ class ConsultationSession {
     int maxChars, {
     required String searchGuidance,
     required bool retryingFollowUp,
+    required bool retryingFormat,
   }) {
     final followUpGuidance =
         retryingFollowUp ? '\n刚才的追问已问过。只问确有必要的新问题。' : '\n已回答的问题不要再问。';
-    final localGuidance = '$searchGuidance$followUpGuidance';
+    final formatGuidance =
+        retryingFormat ? '\n上一条指令格式无效。请返回单行标准 JSON 对象，正文换行写成 \\n。' : '';
+    final localGuidance = '$searchGuidance$followUpGuidance$formatGuidance';
     final confirmationInstruction = confirmed
         ? '用户已核对本轮信息，不要再次返回 confirm。已有相符资料时直接返回 final，否则先 search。'
         : null;

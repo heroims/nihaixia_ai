@@ -1,7 +1,7 @@
 name: nihaixia_app
 description: 倪海厦中医离线问答
 publish_to: "none"
-version: 0.1.2+3
+version: 0.1.2+4
 
 environment:
   sdk: ">=3.0.0 <4.0.0"
